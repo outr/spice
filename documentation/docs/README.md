@@ -15,6 +15,7 @@ libraryDependencies += "com.outr" %% "spice-core" % "@VERSION@"
 libraryDependencies += "com.outr" %% "spice-client-jvm" % "@VERSION@"    // java.net.http
 libraryDependencies += "com.outr" %% "spice-client-okhttp" % "@VERSION@" // OkHttp3
 libraryDependencies += "com.outr" %% "spice-client-netty" % "@VERSION@"  // Netty
+libraryDependencies += "com.outr" %%% "spice-client-curl" % "@VERSION@" // libcurl, on Scala Native
 
 // HTTP server (Undertow backend)
 libraryDependencies += "com.outr" %% "spice-server-undertow" % "@VERSION@"
@@ -693,3 +694,22 @@ HttpClient
 ```
 
 > **Note:** `.sync()` blocks the current thread and will throw on Scala.js for async tasks (like HTTP requests). Use `.start()` for cross-platform code. Only use `.sync()` on the JVM when you need to block (e.g., keeping a server's main thread alive).
+
+## Scala Native
+
+`spice-core`, `spice-client` and `spice-api` also build for Scala Native 0.5, and `spice-client-curl` is a client for
+it through libcurl (7.86 or later, for WebSockets), which must be installed where the program is linked and run:
+
+```scala
+libraryDependencies += "com.outr" %%% "spice-client" % "@VERSION@"
+libraryDependencies += "com.outr" %%% "spice-client-curl" % "@VERSION@"
+```
+
+`HttpClient` finds the curl client once it is linked in, as Moduload finds a JVM one. Every request runs through a
+single libcurl multi handle on one thread, so a request in flight holds no thread; a response is handed back on Scala's
+global execution context. It covers every method, headers, string, byte, JSON and multipart bodies, streamed lines
+(`streamLines`, `streamLinesHandle`) with cancel, redirects, timeouts, proxies, TLS against the system's certificates
+(or none, with `ignoreSSLCertificates`) and WebSockets. Cookies are kept by a `SessionManager`, as on the JVM.
+
+On Native, `Content.url` and `Content.classPath` are not supported (it has no `java.net.URL` or class path), and the
+server modules, `spice-mcp` and `spice-openapi` are JVM-only.

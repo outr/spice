@@ -1,6 +1,6 @@
 name := "spice"
 ThisBuild / organization := "com.outr"
-ThisBuild / version := "1.10.14"
+ThisBuild / version := "1.10.15"
 
 val scala3: String = "3.8.4"
 
@@ -43,31 +43,60 @@ def groupTests(tests: Seq[TestDefinition]): Seq[Tests.Group] = tests.map { test 
 
 def dep: Dependencies.type = Dependencies
 
+// -Ylegacy-lazy-vals is for Android (above); Scala Native cannot compile its lazy vals, and needs none of it
+lazy val nativeScalacOptions = scalacOptions ~= (_.filterNot(_ == "-Ylegacy-lazy-vals"))
+
 lazy val root = project.in(file("."))
 	.aggregate(
-		coreJS, coreJVM,
-		clientJS, clientJVM, clientImplementationOkHttp, clientImplementationJVM, clientImplementationNetty,
+		coreJS, coreJVM, coreNative,
+		clientJS, clientJVM, clientNative, clientImplementationOkHttp, clientImplementationJVM, clientImplementationNetty,
+		clientImplementationCurl,
 		delta,
 		server, serverImplementationUndertow,
 		openAPI, openAPIDartTests,
 		mcp,
-		apiJS, apiJVM
+		apiJS, apiJVM, apiNative
 	)
 	.settings(
 		publish := {},
 		publishLocal := {}
 	)
 
-lazy val core = crossProject(JSPlatform, JVMPlatform)
+lazy val core = crossProject(JSPlatform, JVMPlatform, NativePlatform)
 	.in(file("core"))
 	.settings(
 		name := "spice-core",
-		description := "Core functionality leveraged and shared by most other sub-projects of Spice.",
+		description := "Core functionality leveraged and shared by most other sub-projects of Spice."
+	)
+	.platformsSettings(JSPlatform, JVMPlatform)(
 		libraryDependencies ++= Seq(
 			dep.profig, dep.scribe, dep.fabricParse, dep.reactify, dep.rapid,
 			dep.literally, dep.moduload,
 			dep.scalaTest
 		)
+	)
+	.nativeSettings(
+		nativeScalacOptions,
+		// Scala Native has no profig or moduload: an implementation registers itself (see ImplementationManager)
+		libraryDependencies ++= Seq(
+			"org.scala-lang.modules" %%% "scala-collection-compat" % dep.version.collectionCompat,
+			"com.outr" %%% "scribe" % dep.version.scribe,
+			"org.typelevel" %%% "fabric-io" % dep.version.fabric,
+			"com.outr" %%% "reactify" % dep.version.reactify,
+			"com.outr" %%% "rapid-core" % dep.version.rapid,
+			"org.typelevel" %%% "literally" % dep.version.literally,
+			"io.github.cquiroz" %%% "scala-java-time" % dep.version.scalaJavaTime,
+			// java.security.SecureRandom (UUID.randomUUID, as DurableSocketClient uses): an app brings its own, as on Scala.js
+			"com.github.lolgab" %%% "scala-native-crypto" % dep.version.scalaNativeCrypto % Test,
+			"org.scalatest" %%% "scalatest" % dep.version.scalaTest % Test
+		),
+		// its own URLContent, which streams without rapid's Stream.fromInputStream (the JVM's rapid alone has it)
+		Compile / unmanagedSources := (Compile / unmanagedSources).value
+			.filterNot(_.getPath.endsWith("shared/src/main/scala/spice/http/content/URLContent.scala")),
+		// an AsyncWordSpec: ScalaTest on Native runs one only where its futures complete on its own serial executor, as in
+		// a browser, and rapid completes them on other threads; its scenarios run on the JVM
+		Test / unmanagedSources := (Test / unmanagedSources).value
+			.filterNot(_.getPath.endsWith("shared/src/test/scala/spec/FileChannelSpec.scala"))
 	)
 	.jsSettings(
 		libraryDependencies ++= Seq(
@@ -77,19 +106,29 @@ lazy val core = crossProject(JSPlatform, JVMPlatform)
 
 lazy val coreJS = core.js
 lazy val coreJVM = core.jvm
+lazy val coreNative = core.native
 
-lazy val client = crossProject(JSPlatform, JVMPlatform)
+lazy val client = crossProject(JSPlatform, JVMPlatform, NativePlatform)
 	.in(file("client"))
 	.dependsOn(core)
 	.settings(
-		name := "spice-client",
+		name := "spice-client"
+	)
+	.platformsSettings(JSPlatform, JVMPlatform)(
 		libraryDependencies ++= Seq(
 			dep.scalaTest
+		)
+	)
+	.nativeSettings(
+		nativeScalacOptions,
+		libraryDependencies ++= Seq(
+			"org.scalatest" %%% "scalatest" % dep.version.scalaTest % Test
 		)
 	)
 
 lazy val clientJS = client.js
 lazy val clientJVM = client.jvm
+lazy val clientNative = client.native
 
 lazy val clientImplementationOkHttp = project
 	.dependsOn(clientJVM)
@@ -133,6 +172,18 @@ lazy val clientImplementationNetty = project
 		)
 	)
 
+
+lazy val clientImplementationCurl = project
+	.enablePlugins(ScalaNativePlugin)
+	.dependsOn(clientNative)
+	.in(file("client/implementation/curl"))
+	.settings(
+		name := "spice-client-curl",
+		nativeScalacOptions,
+		libraryDependencies ++= Seq(
+			"org.scalatest" %%% "scalatest" % dep.version.scalaTest % Test
+		)
+	)
 
 lazy val delta = project
 	.dependsOn(coreJVM)
@@ -206,14 +257,23 @@ lazy val openAPIDartTests = project
 		)
 	)
 
-lazy val api = crossProject(JSPlatform, JVMPlatform)
+lazy val api = crossProject(JSPlatform, JVMPlatform, NativePlatform)
 	.in(file("api"))
 	.dependsOn(client)
 	.jvmConfigure(_.dependsOn(server, serverImplementationUndertow % "test", clientImplementationJVM % "test"))
+	.nativeConfigure(_.dependsOn(clientImplementationCurl % "test"))
 	.settings(
-		name := "spice-api",
+		name := "spice-api"
+	)
+	.platformsSettings(JSPlatform, JVMPlatform)(
 		libraryDependencies ++= Seq(
 			dep.scalaTest
+		)
+	)
+	.nativeSettings(
+		nativeScalacOptions,
+		libraryDependencies ++= Seq(
+			"org.scalatest" %%% "scalatest" % dep.version.scalaTest % Test
 		)
 	)
 	.jvmSettings(
@@ -222,6 +282,7 @@ lazy val api = crossProject(JSPlatform, JVMPlatform)
 
 lazy val apiJS = api.js
 lazy val apiJVM = api.jvm
+lazy val apiNative = api.native
 
 lazy val docs = project
 	.in(file("documentation"))

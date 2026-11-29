@@ -4,13 +4,13 @@ object Dependencies {
   object version {
     val profig: String = "3.8.0"
     
-    val scribe: String = "3.19.0"
+    val scribe: String = "3.19.1"
 
-    val fabric: String = "1.30.3"
+    val fabric: String = "1.30.6"
     
-    val reactify: String = "4.2.0"
+    val reactify: String = "4.2.5"
 
-    val rapid: String = "2.9.10"
+    val rapid: String = "2.9.11"
     
     val literally: String = "1.2.0"
     
@@ -29,6 +29,13 @@ object Dependencies {
     val scalaJSDOM: String = "2.8.1"
 
     val scalaTest: String = "3.2.20"
+
+    // 2.7.0 is the newest built with a Scala 3 this build can read (2.8.0 on is built with 3.9)
+    val scalaJavaTime: String = "2.7.0"
+
+    val collectionCompat: String = "2.14.0"
+
+    val scalaNativeCrypto: String = "0.4.0"
   }
 
   val profig: ModuleID = "com.outr" %% "profig" % version.profig

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Spice is a Scala 3 HTTP framework for server and client communication with a core focus on OpenAPI/Swagger support. It is a multi-module SBT project with Scala.js cross-compilation for core and client modules.
+Spice is a Scala 3 HTTP framework for server and client communication with a core focus on OpenAPI/Swagger support. It is a multi-module SBT project with Scala.js and Scala Native cross-compilation for core, client and api.
 
 ## Build Commands
 
@@ -23,8 +23,9 @@ Tests use ScalaTest (`AnyWordSpec` with `Matchers`). Server and OpenAPI tests ru
 ## Module Dependency Graph
 
 ```
-core (cross JS/JVM) — foundational HTTP types, net primitives, content system
-├── client (cross JS/JVM) — HTTP client abstraction
+core (cross JS/JVM/Native) — foundational HTTP types, net primitives, content system
+├── client (cross JS/JVM/Native) — HTTP client abstraction
+│   ├── clientImplementationCurl (Native) — libcurl backend
 │   ├── clientImplementationOkHttp (JVM) — OkHttp3 backend
 │   ├── clientImplementationJVM (JVM) — java.net.http backend
 │   └── clientImplementationNetty (JVM) — Netty backend
@@ -56,7 +57,7 @@ core (cross JS/JVM) — foundational HTTP types, net primitives, content system
 
 ## Architecture Notes
 
-- Cross-platform modules use `crossProject(JSPlatform, JVMPlatform)` with platform-specific source directories
+- Cross-platform modules use `crossProject(JSPlatform, JVMPlatform, NativePlatform)` with platform-specific source directories; `jvm-native` holds what the JVM and Native share. On Native the JVM-and-JS dependencies are declared with `%%%` and without profig or moduload, so the shared `%%` settings are per platform (`platformsSettings`)
 - HTTP client/server backends follow a strategy pattern — abstract interfaces in core modules, concrete implementations in separate sub-projects
 - The server DSL uses composable filters: requests flow through a chain of `ConnectionFilter` instances for path matching, IP filtering, and action handling
 - OpenAPI integration is type-safe: services define typed request/response pairs that auto-generate OpenAPI 3.0.3 specs (served at `/openapi.json` and `/openapi.yaml`)
