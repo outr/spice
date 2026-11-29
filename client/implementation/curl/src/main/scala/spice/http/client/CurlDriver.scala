@@ -13,8 +13,9 @@ import java.util.concurrent.atomic.AtomicLong
   * a request is set up where it is made and handed to the thread, which adds it to the multi handle, lets curl do
   * whatever I/O is ready, and sleeps in `curl_multi_poll` until there is more, a timeout falls due or another thread
   * wakes it with work. curl's callbacks (headers, body, progress) are called on this thread too, so the handles it
-  * owns are touched by no other. What it learns is handed on to [[ExecutionContext.global]], never run here: a caller
-  * waiting on one response must not keep the thread from reading the next.
+  * owns are touched by no other. What it learns is handed on to rapid's pool (`rapid.Platform.executionContext`, its
+  * threads named `rapid-<n>`), never run here: a caller waiting on one response must not keep the thread from reading
+  * the next.
   *
   * The connected WebSockets live here as well: their sockets are passed to `curl_multi_poll` beside curl's own, and
   * read and written with `curl_ws_recv` and `curl_ws_send` when they are ready. */
@@ -29,14 +30,17 @@ private[client] object CurlDriver {
   private val sockets = mutable.LongMap.empty[CurlWebSocket]
 
   private val thread: Thread = {
-    val t = new Thread(() => loop(), "spice-curl")
+    val t = new Thread(() => {
+      rapid.NativeThreads.name("spice-curl")   // for the system too: Scala Native names no thread of its own
+      loop()
+    }, "spice-curl")
     t.setDaemon(true)
     t.start()
     t
   }
 
   /** What learning something is handed to, off the driver's thread. */
-  val executor: ExecutionContext = ExecutionContext.global
+  val executor: ExecutionContext = rapid.Platform.executionContext
 
   def nextId(): Long = ids.incrementAndGet()
 
