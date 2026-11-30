@@ -10,7 +10,7 @@ object Dependencies {
     
     val reactify: String = "4.2.5"
 
-    val rapid: String = "2.9.12"
+    val rapid: String = "2.9.13"
     
     val literally: String = "1.2.0"
     
