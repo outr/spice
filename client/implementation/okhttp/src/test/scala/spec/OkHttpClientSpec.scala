@@ -1,8 +1,10 @@
 package spec
 
 import rapid.*
+import fabric.io.JsonParser
 import fabric.rw.*
 import moduload.Moduload
+import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import spice.http.*
@@ -13,7 +15,11 @@ import spice.net.*
 
 import scala.concurrent.duration.*
 
-class OkHttpClientSpec extends AnyWordSpec with Matchers {
+class OkHttpClientSpec extends AnyWordSpec with Matchers with BeforeAndAfterAll {
+  private val server = new LocalHttpServer
+
+  override def afterAll(): Unit = server.close()
+
   "OkHttpClient" should {
     "load Moduload" in {
       Moduload.load()
@@ -22,18 +28,16 @@ class OkHttpClientSpec extends AnyWordSpec with Matchers {
       HttpClient.implementation should be(OkHttpClientImplementation)
     }
     "GET the user-agent" in {
-      HttpClient.url(url"https://httpbin.org/user-agent").get.send().map { response =>
-        response.status should be(HttpStatus.OK)
-        val content = response.content.get.asInstanceOf[StringContent]
-        content.value.contains("user-agent") should be(true)
-      }
+      val response = HttpClient.url(server.url("/user-agent")).get.send().sync()
+      response.status should be(HttpStatus.OK)
+      response.content.get.asString.sync() should include("user-agent")
     }
     "call a URL multiple times with a rate limiter" in {
       var calls = 0
       val limiter = Interceptor.rateLimited(1.seconds)
 
       def callMultiple(counter: Int): Task[Unit] = {
-        HttpClient.interceptor(limiter).url(url"https://httpbin.org/user-agent").get.send().flatMap { response =>
+        HttpClient.interceptor(limiter).url(server.url("/user-agent")).get.send().flatMap { response =>
           response.status should be(HttpStatus.OK)
           calls += 1
           if (counter > 0) {
@@ -45,36 +49,50 @@ class OkHttpClientSpec extends AnyWordSpec with Matchers {
       }
 
       val start = System.currentTimeMillis()
-      callMultiple(5).map { _ =>
-        calls should be(6)
-        val elapsed = System.currentTimeMillis() - start
-        elapsed <= 10000L should be(true)
-      }
+      callMultiple(5).sync()
+      calls should be(6)
+      // six requests a second apart: the last goes five seconds after the first, and never long after
+      val elapsed = System.currentTimeMillis() - start
+      elapsed should be >= 4900L
+      elapsed should be < 15000L
     }
     "call a URL and get a case class back" in {
-      HttpClient.url(url"https://jsonplaceholder.typicode.com/todos/1").get.callTry[Placeholder].map(_.get).map { p =>
-        p.userId should be(1)
-        p.id should be(1)
-        p.title should be("delectus aut autem")
-        p.completed should be(false)
-      }
+      val p = HttpClient.url(server.url("/todos/1")).get.callTry[Placeholder].sync().get
+      p.userId should be(1)
+      p.id should be(1)
+      p.title should be("delectus aut autem")
+      p.completed should be(false)
     }
     "restful call to a URL" in {
-      HttpClient
-        .url(url"https://jsonplaceholder.typicode.com/posts")
-        .restfulTry[Placeholder, Placeholder](Placeholder(123, 456, "Test YouI", completed = false)).map(_.get).map { p =>
-        p.userId should be(123)
-        p.id should be(101)
-        p.title should be("Test YouI")
-        p.completed should be(false)
-      }
+      val p = HttpClient
+        .url(server.url("/posts"))
+        .restfulTry[Placeholder, Placeholder](Placeholder(123, 456, "Test YouI", completed = false)).sync().get
+      p.userId should be(123)
+      p.id should be(101)
+      p.title should be("Test YouI")
+      p.completed should be(false)
     }
     "stream lines from a URL" in {
-      HttpClient.url(url"https://httpbin.org/stream/5").get.streamLines().flatMap { stream =>
-        stream.toList.map { lines =>
-          lines.count(_.nonEmpty) should be(5)
-        }
-      }
+      val lines = HttpClient.url(server.url("/stream/5")).get.streamLines().sync().toList.sync().filter(_.nonEmpty)
+      lines.size should be(5)
+      lines.foreach(line => line should include("url"))
+    }
+    "follow a redirect" in {
+      HttpClient.url(server.url("/redirect")).get.callTry[Placeholder].sync().get.title should be("delectus aut autem")
+    }
+    "return a redirect as it is when told not to follow it" in {
+      val response = HttpClient.url(server.url("/redirect")).noFollowRedirects.noFailOnHttpStatus.send().sync()
+      response.status.code should be(302)
+      response.headers.first(Headers.Response.`Location`) should be(Some("/todos/1"))
+    }
+    "send a header" in {
+      val response = HttpClient.url(server.url("/headers")).header("X-Spice-Test", "sent").send().sync()
+      JsonParser(response.content.get.asString.sync())("headers")("x-spice-test").asString should be("sent")
+    }
+    "decode a gzipped answer" in {
+      // OkHttp asks for gzip on its own and decodes what comes back
+      val response = HttpClient.url(server.url("/gzip")).send().sync()
+      JsonParser(response.content.get.asString.sync())("gzipped").asBoolean should be(true)
     }
     "cancel an in-flight streaming request" in {
       // A local chunked-transfer server emits one line every 200ms for 50 lines (~10s total).
@@ -132,8 +150,9 @@ class OkHttpClientSpec extends AnyWordSpec with Matchers {
       }
       try {
         test.sync()
-        // Give the server thread a moment to observe the dropped connection.
-        Thread.sleep(500L)
+        // The server sees the dropped connection on a write after it: wait for that, up to a limit against a hang
+        val deadline = System.currentTimeMillis() + 10000L
+        while (writeFailedAt < 0 && System.currentTimeMillis() < deadline) Thread.sleep(50L)
         writeFailedAt should be >= 0
         writeFailedAt should be < totalLines
       } finally {
@@ -141,11 +160,10 @@ class OkHttpClientSpec extends AnyWordSpec with Matchers {
       }
     }
     "call a URL and get an image back" in {
-      val url = url"https://s.yimg.com/ny/api/res/1.2/8Qe5c2B.moDrzo4jn7T5VQ--~A/YXBwaWQ9aGlnaGxhbmRlcjt3PTU2MzI7aD0zNzU1O3NtPTE7aWw9cGxhbmU-/https://media-mbst-pub-ue1.s3.amazonaws.com/creatr-images/2020-04/81f62d40-7ff9-11ea-bfdd-25ac22907561.cf.jpg"
-      HttpClient.url(url).send().map { response =>
-        response.status should be(HttpStatus.OK)
-        response.content.map(_.contentType) should be(Some(ContentType.`image/jpeg`))
-      }
+      val response = HttpClient.url(server.url("/image.jpg")).send().sync()
+      response.status should be(HttpStatus.OK)
+      response.content.map(_.contentType) should be(Some(ContentType.`image/jpeg`))
+      response.content.get.asStream.toList.sync().toArray should be(LocalHttpServer.jpeg)
     }
   }
 

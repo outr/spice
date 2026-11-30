@@ -46,6 +46,10 @@ def dep: Dependencies.type = Dependencies
 // -Ylegacy-lazy-vals is for Android (above); Scala Native cannot compile its lazy vals, and needs none of it
 lazy val nativeScalacOptions = scalacOptions ~= (_.filterNot(_ == "-Ylegacy-lazy-vals"))
 
+// the JVM clients' specs share a local server that stands in for the public ones (LocalHttpServer)
+lazy val localServerTestSources = Test / unmanagedSourceDirectories +=
+	(ThisBuild / baseDirectory).value / "client" / "implementation" / "shared-test" / "scala"
+
 lazy val root = project.in(file("."))
 	.aggregate(
 		coreJS, coreJVM, coreNative,
@@ -135,6 +139,7 @@ lazy val clientImplementationOkHttp = project
 	.in(file("client/implementation/okhttp"))
 	.settings(
 		name := "spice-client-okhttp",
+		localServerTestSources,
 		fork := true,
 		libraryDependencies ++= Seq(
 			dep.okHttp,
@@ -147,6 +152,7 @@ lazy val clientImplementationJVM = project
 	.in(file("client/implementation/jvm"))
 	.settings(
 		name := "spice-client-jvm",
+		localServerTestSources,
 		fork := true,
 		libraryDependencies ++= Seq(
 			dep.httpMime,
@@ -159,6 +165,7 @@ lazy val clientImplementationNetty = project
 	.in(file("client/implementation/netty"))
 	.settings(
 		name := "spice-client-netty",
+		localServerTestSources,
 		fork := true,
 		libraryDependencies ++= Seq(
 			dep.nettyCodecHttp,

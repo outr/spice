@@ -43,7 +43,31 @@ class NettyHttpClientInstance(val client: HttpClient) extends HttpClientInstance
     client.connectionPool.keepAlive
   )
 
-  override def send(request: HttpRequest): Task[Try[HttpResponse]] = {
+  override def send(request: HttpRequest): Task[Try[HttpResponse]] = follow(request, 0)
+
+  /** `request` sent, and the redirects it answers with followed (unless the client says not to), as the other
+    * clients do: up to 20 of them; a 307 or 308 sends the same request on, any other a GET (a HEAD stays one) with no
+    * body; an Authorization header goes to the same host alone. */
+  private def follow(request: HttpRequest, hops: Int): Task[Try[HttpResponse]] = sendOnce(request).flatMap {
+    case Success(response) if client.followRedirects && hops < NettyHttpClientInstance.MaxRedirects &&
+      NettyHttpClientInstance.Redirects.contains(response.status.code) =>
+      response.headers.first(Headers.Response.`Location`) match {
+        case Some(location) =>
+          val url = NettyHttpClientInstance.resolve(request.url, location)
+          val keep = response.status.code == 307 || response.status.code == 308
+          val method = if (keep || request.method == HttpMethod.Head) request.method else HttpMethod.Get
+          val sameHost = url.host == request.url.host && url.port == request.url.port
+          val headers0 = if (sameHost) request.headers else request.headers.removeHeader(HeaderKey("Authorization"))
+          val headers = if (keep) headers0 else headers0.removeHeader(HeaderKey("Content-Type"))
+            .removeHeader(HeaderKey("Content-Length"))
+          follow(request.copy(url = url, method = method, headers = headers,
+            content = if (keep) request.content else None), hops + 1)
+        case None => Task.pure(Success(response))
+      }
+    case other => Task.pure(other)
+  }
+
+  private def sendOnce(request: HttpRequest): Task[Try[HttpResponse]] = {
     val task = Task.completable[Try[HttpResponse]]
 
     try {
@@ -842,6 +866,14 @@ class NettyHttpClientInstance(val client: HttpClient) extends HttpClientInstance
   }
 }
 object NettyHttpClientInstance {
+  /** The statuses that redirect, and how many redirects a request follows before the last is its answer. */
+  val Redirects: Set[Int] = Set(301, 302, 303, 307, 308)
+  val MaxRedirects: Int = 20
+
+  /** A redirect's Location, absolute or relative to `url`, as a URL of its own. */
+  def resolve(url: URL, location: String): URL =
+    URL.parse(new java.net.URI(url.toString).resolve(location.trim).toString)
+
   /** The most bytes of response headers the client reads (Netty's own default is 8 KiB, which pages with a long
     * Content-Security-Policy exceed). Set with the `spice.http.client.maxHeaderSize` system property; 64 KiB by default. */
   val MaxHeaderSize: Int = Option(System.getProperty("spice.http.client.maxHeaderSize")).flatMap(_.trim.toIntOption)
