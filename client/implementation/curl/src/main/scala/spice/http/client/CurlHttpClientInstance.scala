@@ -12,7 +12,6 @@ import scala.scalanative.libc.{stdlib, string}
 import scala.scalanative.unsafe.*
 import scala.scalanative.unsigned.*
 
-import java.nio.charset.StandardCharsets
 import scala.util.{Failure, Try}
 
 /** HTTP through libcurl: each request is an easy handle set up here and run by [[CurlDriver]]'s one thread, so a
@@ -42,11 +41,11 @@ class CurlHttpClientInstance(client: HttpClient) extends HttpClientInstance {
   /** What goes in the request's body: its bytes, a form, or nothing. */
   private def body(request: HttpRequest): Task[Body] = request.content match {
     case Some(content: FormDataContent) => Task.pure(Body.Form(content))
-    case Some(content: StringContent) => Task.pure(Body.Bytes(content.value.getBytes(StandardCharsets.UTF_8)))
+    case Some(content: StringContent) => Task.pure(Body.Bytes(Utf8.encode(content.value)))
     case Some(content: BytesContent) => Task.pure(Body.Bytes(content.value))
     case Some(content: JsonContent) =>
       val json = if (content.compact) JsonFormatter.Compact(content.json) else JsonFormatter.Default(content.json)
-      Task.pure(Body.Bytes(json.getBytes(StandardCharsets.UTF_8)))
+      Task.pure(Body.Bytes(Utf8.encode(json)))
     case Some(content) => content.asStream.toList.map(bytes => Body.Bytes(bytes.toArray))
     case None if HttpClientInstance.hasBody(request) => Task.pure(Body.Bytes(Array.emptyByteArray))
     case None => Task.pure(Body.Empty)
@@ -192,7 +191,7 @@ object CurlHttpClientInstance {
         LibCurl.curl_mime_name(part, toCString(key))
         entry match {
           case StringEntry(value, headers) =>
-            val bytes = value.getBytes(StandardCharsets.UTF_8)
+            val bytes = Utf8.encode(value)
             val data = zone.alloc(math.max(1, bytes.length).toUSize)
             if (bytes.nonEmpty) string.memcpy(data, bytes.at(0), bytes.length.toUSize)
             LibCurl.curl_mime_data(part, data, bytes.length.toUSize)

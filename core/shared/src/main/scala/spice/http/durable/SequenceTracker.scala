@@ -20,6 +20,9 @@ class SequenceTracker(config: DurableSocketConfig) {
 
   def shouldSendAck: Boolean = unackedCount.get() >= config.ackBatchCount
 
+  /** How many events came in since the last ack. */
+  def unacked: Long = unackedCount.get()
+
   def resetAckCount(): Unit = unackedCount.set(0L)
 
   def reset(toSeq: Long = 0L): Unit = {

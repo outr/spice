@@ -45,7 +45,7 @@ class CurlWebSocket(url: URL, headers: Headers, client: HttpClient) extends WebS
   private val events = new SerialExecutor(CurlDriver.executor)
 
   send.text.attach { text =>
-    val frame = Frame(text.getBytes(StandardCharsets.UTF_8), Curl.CURLWS_TEXT)
+    val frame = Frame(Utf8.encode(text), Curl.CURLWS_TEXT)
     CurlDriver.run(enqueue(frame))
   }
   send.binary.attach {
@@ -237,7 +237,7 @@ class CurlWebSocket(url: URL, headers: Headers, client: HttpClient) extends WebS
 
   /** Closes from this side, with `code` and `reason`. */
   private def close(code: Int, reason: String): Unit = if (open) {
-    val text = reason.getBytes(StandardCharsets.UTF_8).take(123)
+    val text = Utf8.encode(reason).take(123)
     enqueue(Frame(Array((code >> 8).toByte, code.toByte) ++ text, Curl.CURLWS_CLOSE))
     closed(None)
   } else if (connecting.nonEmpty) {

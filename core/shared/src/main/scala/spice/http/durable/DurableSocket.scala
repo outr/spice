@@ -542,28 +542,37 @@ class DurableSocket[Id: RW, Event: RW, Info: RW](
 
   private def maybeAck(): Unit = {
     if (tracker.shouldSendAck) sendAck()
+    else scheduleAck()
   }
 
   // --- Timers ---
 
   private var timerGeneration: Long = 0L
+  // whether an ack waits on the batch's delay: set by the first event after an ack, so a socket with nothing coming in
+  // sets no timer, where a loop woke every `ackBatchDelay` for as long as it was open and acked the same seq each time
+  private val ackScheduled = new java.util.concurrent.atomic.AtomicBoolean(false)
 
   private def startTimers(): Unit = {
     timerGeneration += 1
-    ackTimerLoop(timerGeneration).start()
+    // what came in before a reconnect is acked on the new connection, once
+    if (tracker.highestProcessedSeq > 0L) {
+      ackScheduled.set(false)
+      scheduleAck(force = true)
+    }
   }
 
   private def stopTimers(): Unit = {
     timerGeneration += 1
   }
 
-  private def ackTimerLoop(gen: Long): Task[Unit] =
-    Task.sleep(config.ackBatchDelay).flatMap { _ =>
-      if (_state() == ProtocolState.Active && gen == timerGeneration) {
-        sendAck()
-        ackTimerLoop(gen)
-      } else Task.unit
-    }
+  /** An ack `ackBatchDelay` from now, of what has come in since the last (or, `force`d, of the highest seq again). */
+  private def scheduleAck(force: Boolean = false): Unit = if (ackScheduled.compareAndSet(false, true)) {
+    val gen = timerGeneration
+    Task.sleep(config.ackBatchDelay).map { _ =>
+      ackScheduled.set(false)
+      if (_state() == ProtocolState.Active && gen == timerGeneration && (force || tracker.unacked > 0L)) sendAck()
+    }.startUnit()
+  }
 
   // --- Raw send ---
 
