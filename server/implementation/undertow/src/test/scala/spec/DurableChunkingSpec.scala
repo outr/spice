@@ -74,6 +74,29 @@ class DurableChunkingSpec extends AnyWordSpec with Matchers {
       c.close()
     }
 
+    "carry a 3 MB message in frames of a million characters, each written after the one before it" in {
+      // Frames this long are still being written when the next is sent; the JDK's client takes one send at a time.
+      val log = new InMemoryEventLog[String, ChatEvent]
+      val durable = new DurableSocketServer[String, ChatEvent, ConnectInfo](config = base, eventLog = log,
+        resolveChannel = (_, info) => Task.pure(info.room))
+      server.handler(List(path"/ws-large" / durable))
+      @volatile var atServer: List[String] = Nil
+      durable.onSession.attach { session =>
+        session.protocol.onEvent.attach { case (_, event) => atServer = event.message :: atServer }
+      }
+      val c = client(path"/ws-large", base, log, "large")
+      c.connect().sync()
+      val first = "a" * 3_000_000
+      val second = "b" * 2_500_000
+      c.push(ChatEvent(first, "large")).sync()
+      c.push(ChatEvent(second, "large")).sync()
+      eventually(timeout(Span(30, Seconds))) {
+        atServer.reverse shouldBe List(first, second)
+      }
+      c.protocol.chunkedMessagesSent should be >= 2L
+      c.close()
+    }
+
     "answer a request longer than the receiver takes with a response-error for it" in {
       val log = new InMemoryEventLog[String, ChatEvent]
       val durable = new DurableSocketServer[String, ChatEvent, ConnectInfo](config = base.copy(maxMessageChars = 10000), eventLog = log,

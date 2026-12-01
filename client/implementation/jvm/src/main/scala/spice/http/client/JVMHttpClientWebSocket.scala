@@ -10,7 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.lang.StringBuilder as TextBuilder
 import java.net.{URI, http as jvm}
 import java.nio.ByteBuffer
-import java.util.concurrent.CompletionStage
+import java.util.concurrent.{CompletableFuture, CompletionException, CompletionStage, TimeUnit}
 import scala.concurrent.duration.DurationInt
 import scala.util.Try
 
@@ -20,14 +20,14 @@ class JVMHttpClientWebSocket(url: URL, instance: JVMHttpClientInstance) extends 
   override def connect(): Task[ConnectionStatus] = {
     _status @= ConnectionStatus.Connecting
     send.text.attach { text =>
-      jvmWebSocket().foreach(ws => ws.sendText(text, true))
+      queue(ws => ws.sendText(text, true))
     }
     send.binary.attach {
       case data: ByteBufferData =>
         val copy = ByteBuffer.allocate(data.bb.remaining())
         copy.put(data.bb)
         copy.flip()
-        jvmWebSocket().foreach(ws => ws.sendBinary(copy, true))
+        queue(ws => ws.sendBinary(copy, true))
       case data => throw UserException(s"Unsupported data type: $data")
     }
     send.close.on {
@@ -41,6 +41,36 @@ class JVMHttpClientWebSocket(url: URL, instance: JVMHttpClientInstance) extends 
       .flatMap(_ => waitForConnected())
   }
 
+  /** The send every later one waits on. The JDK's WebSocket takes one send at a time and fails a second made while
+    * the first is in flight ("Send pending"), so each frame starts only once the one before it is written. */
+  private var sent: CompletableFuture[?] = CompletableFuture.completedFuture(null)
+
+  /** Sends a frame after those before it. A frame that cannot be sent fails the socket rather than going missing. */
+  private def queue(send: jvm.WebSocket => CompletableFuture[jvm.WebSocket]): Unit = synchronized {
+    jvmWebSocket() match {
+      case Some(ws) =>
+        val next = sent.thenCompose(_ => send(ws))
+        next.whenComplete { (_, failure) =>
+          if (failure != null) failed(ws, failure)
+        }
+        sent = next
+      case None => failed(null, new IllegalStateException(s"Sent while not connected to $url"))
+    }
+  }
+
+  private def failed(ws: jvm.WebSocket, failure: Throwable): Unit = {
+    val cause = failure match {
+      case c: CompletionException if c.getCause != null => c.getCause
+      case f => f
+    }
+    if (status() != ConnectionStatus.Closed) {
+      error @= cause
+      if (ws != null) Try(ws.abort())
+      jvmWebSocket @= None
+      _status @= ConnectionStatus.Closed
+    }
+  }
+
   private def waitForConnected(): Task[ConnectionStatus] = status() match {
     case ConnectionStatus.Connecting => Task.sleep(100.millis).flatMap(_ => waitForConnected())
     case s => Task.pure(s)
@@ -48,7 +78,10 @@ class JVMHttpClientWebSocket(url: URL, instance: JVMHttpClientInstance) extends 
 
   override def disconnect(): Unit = jvmWebSocket().foreach { ws =>
     try {
-      ws.sendClose(java.net.http.WebSocket.NORMAL_CLOSURE, "disconnect").join()
+      // The close goes after the frames already queued, since one sent while they are in flight would fail.
+      val before = synchronized(sent)
+      Try(before.get(10, TimeUnit.SECONDS))
+      ws.sendClose(java.net.http.WebSocket.NORMAL_CLOSURE, "disconnect").get(10, TimeUnit.SECONDS)
     } catch {
       case _: Exception => // ignore errors during close
     }
