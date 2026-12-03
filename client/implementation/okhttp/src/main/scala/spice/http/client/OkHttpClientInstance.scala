@@ -290,7 +290,7 @@ class OkHttpClientInstance(client: HttpClient) extends HttpClientInstance {
     contentLength.exists(l => l > 0L && l < 512000L)
   }
 
-  override def webSocket(url: URL, headers: Headers): WebSocket = new OkHttpWebSocket(url, instance)
+  override def webSocket(url: URL, headers: Headers): WebSocket = new OkHttpWebSocket(url, instance, headers)
 
   override def dispose(): Task[Unit] = for {
     _ <- Task(Try(instance.dispatcher().executorService().shutdown()))

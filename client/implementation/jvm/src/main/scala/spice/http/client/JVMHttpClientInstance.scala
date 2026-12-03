@@ -100,7 +100,7 @@ class JVMHttpClientInstance(client: HttpClient) extends HttpClientInstance {
     )
   }
 
-  override def webSocket(url: URL, headers: Headers): WebSocket = new JVMHttpClientWebSocket(url, this)
+  override def webSocket(url: URL, headers: Headers): WebSocket = new JVMHttpClientWebSocket(url, this, headers)
 
   override def dispose(): Task[Unit] = Task.unit
 

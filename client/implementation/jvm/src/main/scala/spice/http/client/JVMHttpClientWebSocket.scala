@@ -3,7 +3,7 @@ package spice.http.client
 import rapid.{Fiber, Task}
 import reactify.Var
 import spice.UserException
-import spice.http.{ByteBufferData, ConnectionStatus, WebSocket}
+import spice.http.{ByteBufferData, ConnectionStatus, Headers, WebSocket}
 import spice.net.URL
 
 import java.io.ByteArrayOutputStream
@@ -14,7 +14,7 @@ import java.util.concurrent.{CompletableFuture, CompletionException, CompletionS
 import scala.concurrent.duration.DurationInt
 import scala.util.Try
 
-class JVMHttpClientWebSocket(url: URL, instance: JVMHttpClientInstance) extends jvm.WebSocket.Listener with WebSocket {
+class JVMHttpClientWebSocket(url: URL, instance: JVMHttpClientInstance, headers: Headers = Headers.empty) extends jvm.WebSocket.Listener with WebSocket {
   private val jvmWebSocket = Var[Option[jvm.WebSocket]](None)
 
   override def connect(): Task[ConnectionStatus] = {
@@ -34,7 +34,7 @@ class JVMHttpClientWebSocket(url: URL, instance: JVMHttpClientInstance) extends 
       disconnect()
     }
 
-    Task(instance.jvmClient.newWebSocketBuilder().buildAsync(URI.create(url.toString), this).get())
+    Task(JVMHttpClientWebSocket.builder(instance.jvmClient, headers).buildAsync(URI.create(url.toString), this).get())
       .map { ws =>
         jvmWebSocket @= Some(ws)
       }
@@ -145,5 +145,29 @@ class JVMHttpClientWebSocket(url: URL, instance: JVMHttpClientInstance) extends 
     Try(disconnect())
     _status @= ConnectionStatus.Closed
     super.onError(webSocket, error)
+  }
+}
+
+object JVMHttpClientWebSocket {
+  /** Headers the opening handshake owns: the JDK sets them itself and refuses them from a caller (Host, Connection,
+    * Upgrade, Content-Length and Expect are restricted for any request; the Sec-WebSocket ones are the handshake's). */
+  private val reserved: Set[String] = Set("host", "connection", "upgrade", "content-length", "expect",
+    "sec-websocket-accept", "sec-websocket-extensions", "sec-websocket-key", "sec-websocket-version")
+
+  /** A WebSocket builder of `client` that opens with `headers`: each sent on the opening request (the JDK's own
+    * User-Agent replaced by one given), but for those the handshake owns, and Sec-WebSocket-Protocol as the builder's
+    * subprotocols. */
+  def builder(client: jvm.HttpClient, headers: Headers): jvm.WebSocket.Builder = {
+    val b = client.newWebSocketBuilder()
+    headers.map.foreach {
+      case (key, values) if key.equalsIgnoreCase("sec-websocket-protocol") =>
+        values.flatMap(_.split(',').map(_.trim).filter(_.nonEmpty)) match {
+          case first :: rest => b.subprotocols(first, rest*)
+          case Nil => ()
+        }
+      case (key, values) if !reserved.contains(key.toLowerCase) => values.foreach(v => b.header(key, v))
+      case _ => ()
+    }
+    b
   }
 }

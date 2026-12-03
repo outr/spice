@@ -217,7 +217,8 @@ lazy val server = project
 lazy val serverImplementationUndertow = project
 	.dependsOn(
 		server,
-		clientImplementationJVM % "test->test"
+		clientImplementationJVM % "test->test",
+		clientImplementationOkHttp % "test"
 	)
 	.in(file("server/implementation/undertow"))
 	.settings(

@@ -9,9 +9,16 @@ import spice.net.URL
 import scala.concurrent.duration.DurationInt
 import scala.util.Try
 
-class OkHttpWebSocket(url: URL, instance: OkHttpClient) extends WebSocketListener with WebSocket {
+class OkHttpWebSocket(url: URL, instance: OkHttpClient, headers: Headers = Headers.empty) extends WebSocketListener with WebSocket {
   private lazy val ws: okhttp3.WebSocket = {
-    val request = new Request.Builder().url(url.toString).build()
+    val builder = new Request.Builder().url(url.toString)
+    // the given headers on the opening request (a User-Agent given in place of OkHttp's own), but for those the
+    // handshake owns, which OkHttp sets itself
+    headers.map.foreach {
+      case (key, values) if !OkHttpWebSocket.reserved.contains(key.toLowerCase) => values.foreach(v => builder.addHeader(key, v))
+      case _ => ()
+    }
+    val request = builder.build()
     instance.newWebSocket(request, this)
   }
 
@@ -76,4 +83,10 @@ class OkHttpWebSocket(url: URL, instance: OkHttpClient) extends WebSocketListene
     if (status() == ConnectionStatus.Closed) webSocket.cancel()
     else _status @= ConnectionStatus.Open
   }
+}
+
+object OkHttpWebSocket {
+  /** Headers the opening handshake owns: OkHttp sets them itself. */
+  val reserved: Set[String] = Set("host", "connection", "upgrade", "content-length", "sec-websocket-key",
+    "sec-websocket-version", "sec-websocket-extensions")
 }
