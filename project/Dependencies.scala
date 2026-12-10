@@ -31,7 +31,7 @@ object Dependencies {
     val scalaTest: String = "3.2.20"
 
     // 2.7.0 is the newest built with a Scala 3 this build can read (2.8.0 on is built with 3.9)
-    val scalaJavaTime: String = "2.7.0"
+    val scalaJavaTime: String = "2.11.0"
 
     val collectionCompat: String = "2.14.0"
 
