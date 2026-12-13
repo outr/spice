@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.*
 import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Try}
+import scala.util.control.NonFatal
 
 /**
  * Asynchronous HttpClient for simple request response support.
@@ -96,13 +97,20 @@ class OkHttpClientInstance(client: HttpClient) extends HttpClientInstance {
     val completable = Task.completable[HttpResponse]
     val req = requestToOk(request)
     instance.newCall(req).enqueue(new okhttp3.Callback {
-      override def onResponse(call: okhttp3.Call, res: okhttp3.Response): Unit = {
-        val response = responseFromOk(res)
-        completable.success(response)
+      // (anything thrown here is the request's failure: on OkHttp's own thread nothing else catches it, and it ended the
+      // process, as a status with no reason phrase over HTTP/2 once did)
+      override def onResponse(call: okhttp3.Call, res: okhttp3.Response): Unit = try {
+        completable.success(responseFromOk(res))
+      } catch {
+        case NonFatal(t) =>
+          Try(res.close())
+          Try(completable.failure(t))
       }
 
-      override def onFailure(call: okhttp3.Call, exc: IOException): Unit = {
+      override def onFailure(call: okhttp3.Call, exc: IOException): Unit = try {
         completable.failure(exc)
+      } catch {
+        case NonFatal(_) => // (already completed)
       }
     })
     OkHttpClientImplementation.process(completable.attempt)
@@ -119,7 +127,15 @@ class OkHttpClientInstance(client: HttpClient) extends HttpClientInstance {
     val req = requestToOk(request)
     val call = instance.newCall(req)
     call.enqueue(new okhttp3.Callback {
-      override def onResponse(c: okhttp3.Call, res: okhttp3.Response): Unit = {
+      override def onResponse(c: okhttp3.Call, res: okhttp3.Response): Unit = try {
+        streamResponse(c, res)
+      } catch {
+        case NonFatal(t) =>
+          Try(res.close())
+          Try(streamReady.failure(t))
+      }
+
+      private def streamResponse(c: okhttp3.Call, res: okhttp3.Response): Unit = {
         val body = res.body()
         val responseHeaders = Headers(
           res.headers().names().asScala.toList.map(k => k -> res.headers(k).asScala.toList).toMap
@@ -181,12 +197,14 @@ class OkHttpClientInstance(client: HttpClient) extends HttpClientInstance {
         }
       }
 
-      override def onFailure(c: okhttp3.Call, exc: IOException): Unit = {
+      override def onFailure(c: okhttp3.Call, exc: IOException): Unit = try {
         if (call.isCanceled()) {
           streamReady.success(StreamHandle(rapid.Stream.emits(Seq.empty[String]), Task.unit))
         } else {
           streamReady.failure(exc)
         }
+      } catch {
+        case NonFatal(_) => // (already completed)
       }
     })
     streamReady
@@ -251,7 +269,7 @@ class OkHttpClientInstance(client: HttpClient) extends HttpClientInstance {
 
   private def responseFromOk(r: okhttp3.Response): HttpResponse = {
     // Status
-    val status = HttpStatus.getByCode(r.code()).getOrElse(HttpStatus(code = r.code(), message = r.message()))
+    val status = HttpStatus.fromResponse(r.code(), r.message())
 
     // Headers
     val headersMap = r.headers().names().asScala.toList.map { key =>

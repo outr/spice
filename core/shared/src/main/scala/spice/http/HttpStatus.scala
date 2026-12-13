@@ -5,9 +5,9 @@ import spice.UserException
 
 import java.util.concurrent.atomic.AtomicReference
 
+// A status with no reason phrase is allowed: HTTP/2 has none (OkHttp's `message()` is always empty there), and a status
+// heard from a server is never a reason to throw. `HttpStatus.fromResponse` gives such a status a name of its own.
 case class HttpStatus(code: Int, message: String) extends Ordered[HttpStatus] {
-  assert(message.trim.nonEmpty)
-
   HttpStatus.register(this)
 
   def isInformation: Boolean = code >= 100 && code < 200
@@ -62,6 +62,7 @@ object HttpStatus {
   val NotModified: HttpStatus = HttpStatus(304, "Not Modified")
   val UseProxy: HttpStatus = HttpStatus(305, "Use Proxy")
   val TemporaryRedirect: HttpStatus = HttpStatus(307, "Temporary Redirect")
+  val PermanentRedirect: HttpStatus = HttpStatus(308, "Permanent Redirect")
 
   val BadRequest: HttpStatus = HttpStatus(400, "Bad Request")
   val Unauthorized: HttpStatus = HttpStatus(401, "Unauthorized")
@@ -81,6 +82,7 @@ object HttpStatus {
   val UnsupportedMediaType: HttpStatus = HttpStatus(415, "Unsupported Media Type")
   val RequestedRangeNotSatisfiable: HttpStatus = HttpStatus(416, "Requested Range Not Satisfiable")
   val ExpectationFailed: HttpStatus = HttpStatus(417, "Expectation Failed")
+  val MisdirectedRequest: HttpStatus = HttpStatus(421, "Misdirected Request")
   val UnprocessableEntity: HttpStatus = HttpStatus(422, "Unprocessable Entity")
   val Locked: HttpStatus = HttpStatus(423, "Locked")
   val FailedDependency: HttpStatus = HttpStatus(424, "Failed Dependency")
@@ -89,6 +91,9 @@ object HttpStatus {
   val PreconditionRequired: HttpStatus = HttpStatus(428, "Precondition Required")
   val TooManyRequests: HttpStatus = HttpStatus(429, "Too Many Requests")
   val RequestHeaderFieldsTooLarge: HttpStatus = HttpStatus(431, "Request Header Fields Too Large")
+  val UnavailableForLegalReasons: HttpStatus = HttpStatus(451, "Unavailable For Legal Reasons")
+  // nginx's, for a client that closed its connection before the answer
+  val ClientClosedRequest: HttpStatus = HttpStatus(499, "Client Closed Request")
 
   val InternalServerError: HttpStatus = HttpStatus(500, "Internal Server Error")
   val NotImplemented: HttpStatus = HttpStatus(501, "Not Implemented")
@@ -100,7 +105,22 @@ object HttpStatus {
   val InsufficientStorage: HttpStatus = HttpStatus(507, "Insufficient Storage")
   val NotExtended: HttpStatus = HttpStatus(510, "Not Extended")
   val NetworkAuthenticationRequired: HttpStatus = HttpStatus(511, "Network Authentication Required")
+  // Cloudflare's, between it and the origin it serves
+  val WebServerReturnedUnknownError: HttpStatus = HttpStatus(520, "Web Server Returned an Unknown Error")
+  val WebServerIsDown: HttpStatus = HttpStatus(521, "Web Server Is Down")
+  val ConnectionTimedOut: HttpStatus = HttpStatus(522, "Connection Timed Out")
+  val OriginIsUnreachable: HttpStatus = HttpStatus(523, "Origin Is Unreachable")
+  val ATimeoutOccurred: HttpStatus = HttpStatus(524, "A Timeout Occurred")
+  val SSLHandshakeFailed: HttpStatus = HttpStatus(525, "SSL Handshake Failed")
+  val InvalidSSLCertificate: HttpStatus = HttpStatus(526, "Invalid SSL Certificate")
 
   def getByCode(code: Int): Option[HttpStatus] = codeMap.get().get(code)
+
+  /** The status a response says: the registered one for its code, else one named by `reason`, or "HTTP <code>" where
+    * the reason is empty (HTTP/2 sends none). Never throws, whatever the code. */
+  def fromResponse(code: Int, reason: String): HttpStatus = getByCode(code).getOrElse {
+    HttpStatus(code, if (reason == null || reason.trim.isEmpty) s"HTTP $code" else reason)
+  }
+
   def byCode(code: Int): HttpStatus = getByCode(code).getOrElse(throw UserException(s"Unable to find HttpResponseStatus by code: $code"))
 }

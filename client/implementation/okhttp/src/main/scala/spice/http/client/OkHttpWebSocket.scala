@@ -8,6 +8,7 @@ import spice.net.URL
 
 import scala.concurrent.duration.DurationInt
 import scala.util.Try
+import scala.util.control.NonFatal
 
 class OkHttpWebSocket(url: URL, instance: OkHttpClient, headers: Headers = Headers.empty) extends WebSocketListener with WebSocket {
   private lazy val ws: okhttp3.WebSocket = {
@@ -49,9 +50,22 @@ class OkHttpWebSocket(url: URL, instance: OkHttpClient, headers: Headers = Heade
     } else ws.close(1000, "disconnect requested")
   }
 
+  // The listener's calls run on OkHttp's own thread, the app's handlers (`receive`, `status`) with them. OkHttp fails the
+  // socket for an Exception thrown in onOpen, onMessage or onClosing, but not for an Error (an AssertionError among
+  // them, Scala's non-fatal), which went on up its thread and ended the process: such an Error is given to OkHttp as an
+  // Exception, failing the socket alone. onFailure and onClosed are its last words: nothing thrown there is kept.
+  private def failing(f: => Unit): Unit = try f catch {
+    case e: Exception => throw e
+    case NonFatal(t) => throw new RuntimeException(t)
+  }
+
+  private def last(f: => Unit): Unit = try f catch {
+    case NonFatal(_) => ()
+  }
+
   override def onClosed(webSocket: okhttp3.WebSocket,
                         code: Int,
-                        reason: String): Unit = _status @= ConnectionStatus.Closed
+                        reason: String): Unit = last(_status @= ConnectionStatus.Closed)
 
   // The peer began the close handshake. OkHttp only reports `onClosed` once this side has answered with its own
   // close frame, so answer here — otherwise a server-initiated close never becomes `Closed` (a durable client
@@ -59,7 +73,7 @@ class OkHttpWebSocket(url: URL, instance: OkHttpClient, headers: Headers = Heade
   // to send back, so the reply is a normal close in that case.
   override def onClosing(webSocket: okhttp3.WebSocket,
                          code: Int,
-                         reason: String): Unit = {
+                         reason: String): Unit = failing {
     _status @= ConnectionStatus.Closing
     val replyCode = if (code == 1005 || code == 1006 || code == 1015 || code < 1000 || code > 4999) 1000 else code
     Try(webSocket.close(replyCode, reason))
@@ -67,19 +81,19 @@ class OkHttpWebSocket(url: URL, instance: OkHttpClient, headers: Headers = Heade
 
   override def onFailure(webSocket: okhttp3.WebSocket,
                          t: Throwable,
-                         response: Response): Unit = {
+                         response: Response): Unit = last {
     error @= t
     _status @= ConnectionStatus.Closed
   }
 
   override def onMessage(webSocket: okhttp3.WebSocket,
-                         text: String): Unit = receive.text @= text
+                         text: String): Unit = failing(receive.text @= text)
 
   override def onMessage(webSocket: okhttp3.WebSocket,
-                         bytes: ByteString): Unit = receive.binary @= ByteBufferData(bytes.asByteBuffer())
+                         bytes: ByteString): Unit = failing(receive.binary @= ByteBufferData(bytes.asByteBuffer()))
 
   override def onOpen(webSocket: okhttp3.WebSocket,
-                      response: Response): Unit = {
+                      response: Response): Unit = failing {
     if (status() == ConnectionStatus.Closed) webSocket.cancel()
     else _status @= ConnectionStatus.Open
   }

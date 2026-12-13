@@ -188,7 +188,7 @@ class JVMHttpClientInstance(client: HttpClient) extends HttpClientInstance {
       case _ => None
     }
     HttpResponse(
-      status = HttpStatus.byCode(jvmResponse.statusCode()),
+      status = HttpStatus.fromResponse(jvmResponse.statusCode(), ""),
       headers = headers,
       content = content
     )

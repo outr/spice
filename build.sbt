@@ -1,6 +1,6 @@
 name := "spice"
 ThisBuild / organization := "com.outr"
-ThisBuild / version := "1.10.22"
+ThisBuild / version := "1.10.23-SNAPSHOT"
 
 val scala3: String = "3.8.4"
 

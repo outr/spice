@@ -517,7 +517,7 @@ class NettyHttpClientInstance(val client: HttpClient) extends HttpClientInstance
             if (chunk.isInstanceOf[LastHttpContent]) {
               val responseContent = accumulator.toContent(contentType)
               val response = HttpResponse(
-                status = HttpStatus.byCode(statusCode),
+                status = HttpStatus.fromResponse(statusCode, ""),
                 headers = headers,
                 content = Some(responseContent)
               )

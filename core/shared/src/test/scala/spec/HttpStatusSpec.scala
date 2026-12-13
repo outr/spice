@@ -74,6 +74,23 @@ class HttpStatusSpec extends AnyWordSpec with Matchers {
     "throw an exception for unknown codes via byCode" in {
       an[Exception] should be thrownBy HttpStatus.byCode(999)
     }
+    "make a status with no reason phrase without throwing (HTTP/2 has none)" in {
+      noException should be thrownBy HttpStatus(597, "")
+      HttpStatus(597, "").code should be(597)
+    }
+    "name a status a response gives with no reason \"HTTP <code>\", and keep a reason it gives" in {
+      HttpStatus.fromResponse(598, "").message should be("HTTP 598")
+      HttpStatus.fromResponse(598, "   ").message should be("HTTP 598")
+      HttpStatus.fromResponse(596, null).message should be("HTTP 596")
+      HttpStatus.fromResponse(595, "Odd").message should be("Odd")
+    }
+    "give the registered status for a code a response gives, whatever its reason" in {
+      HttpStatus.fromResponse(404, "").message should be("Not Found")
+      HttpStatus.fromResponse(308, "") should be(HttpStatus.PermanentRedirect)
+      HttpStatus.fromResponse(421, "") should be(HttpStatus.MisdirectedRequest)
+      HttpStatus.fromResponse(499, "") should be(HttpStatus.ClientClosedRequest)
+      (520 to 526).map(c => HttpStatus.fromResponse(c, "").message.startsWith("HTTP")) should be((520 to 526).map(_ => false))
+    }
     "compare by code value using Ordered" in {
       HttpStatus.OK should be < HttpStatus.NotFound
       HttpStatus.NotFound should be < HttpStatus.InternalServerError

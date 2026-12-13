@@ -283,7 +283,7 @@ private[client] object CurlTransfer {
         spice.http.content.BytesContent(bytes, other.getOrElse(ContentType.`application/octet-stream`), lastModified)
     })
     HttpResponse(
-      status = HttpStatus.getByCode(status).getOrElse(HttpStatus(status, if (message.nonEmpty) message else s"HTTP $status")),
+      status = HttpStatus.fromResponse(status, message),
       headers = headers,
       content = content
     )
