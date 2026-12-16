@@ -8,7 +8,7 @@ object Dependencies {
 
     val fabric: String = "1.30.7"
     
-    val reactify: String = "4.2.5"
+    val reactify: String = "4.2.8"
 
     val rapid: String = "2.10.0"
     
