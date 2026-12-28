@@ -20,9 +20,10 @@ import scala.jdk.CollectionConverters.ListHasAsScala
 
 class UndertowServerImplementation(server: HttpServer) extends HttpServerImplementation with UndertowHttpHandler {
   private val instance: Var[Option[Undertow]] = Var(None)
-  // Per-HTTPS-listener cert reloaders, keyed by (host, configured-port). Populated during
-  // start(); consulted by reloadCertificates() to swap key material without restarting
-  // the listener. Concurrent because reload can race with a graceful stop.
+  // Per-HTTPS-listener cert reloaders, keyed by the listener's (host, port) as the server's
+  // config holds it once started (see reloaderKey). Populated during start(); consulted by
+  // reloadCertificates() to swap key material without restarting the listener. Concurrent
+  // because reload can race with a graceful stop.
   private val reloaders: java.util.concurrent.ConcurrentHashMap[(String, Int), spice.http.server.ReloadableSSLContext.Reloader] =
     new java.util.concurrent.ConcurrentHashMap()
 
@@ -39,24 +40,28 @@ class UndertowServerImplementation(server: HttpServer) extends HttpServerImpleme
       builder.setServerOption(UndertowOptions.ENABLE_HTTP2, java.lang.Boolean.TRUE)
     }
 
-    server.config.listeners.foreach {
-      case HttpServerListener(host, port, enabled, _, _) => if (enabled) {
+    // Each HTTPS listener's reloader by the listener's place in the config. It is registered
+    // once the listeners are started, under the (host, port) the config holds by then: start
+    // rewrites a listener's 0.0.0.0 host to the address it bound (0:0:0:0:0:0:0:0) and an
+    // unset port to the one it got, and reloadCertificates() looks a reloader up by those.
+    val started = new java.util.HashMap[Int, spice.http.server.ReloadableSSLContext.Reloader]()
+    server.config.listeners().zipWithIndex.foreach {
+      case (HttpServerListener(host, port, enabled, _, _), _) => if (enabled) {
         builder.addHttpListener(port.getOrElse(0), host)
       }
-      case HttpsServerListener(host, port, keyStore, enabled, _, _) => if (enabled) {
+      case (HttpsServerListener(host, port, keyStore, enabled, _, _), index) => if (enabled) {
         try {
           // Always go through the reloadable path so reloadCertificates() can swap the
-          // cert without rebuilding the listener. The reloader is tracked by (host, port)
-          // so a later renewal can find the right one to update.
+          // cert without rebuilding the listener.
           val (sslContext, reloader) = SSLUtil.createReloadableSSLContext(keyStore.location, keyStore.password)
-          reloaders.put((host, port.getOrElse(0)), reloader)
+          started.put(index, reloader)
           builder.addHttpsListener(port.getOrElse(0), host, sslContext)
         } catch {
           case t: Throwable =>
             throw new RuntimeException(s"Error loading HTTPS, host: $host, port: $port, keyStore: ${keyStore.path}", t)
         }
       }
-      case listener => throw new UnsupportedOperationException(s"Unsupported listener: $listener")
+      case (listener, _) => throw new UnsupportedOperationException(s"Unsupported listener: $listener")
     }
     val u = builder.build()
     try {
@@ -92,11 +97,18 @@ class UndertowServerImplementation(server: HttpServer) extends HttpServerImpleme
           case None => listener
         }
       }
+      server.config.listeners().zipWithIndex.foreach {
+        case (https: HttpsServerListener, index) =>
+          Option(started.get(index)).foreach(reloader => reloaders.put(reloaderKey(https), reloader))
+        case _ => ()
+      }
     } catch {
       case t: Throwable => throw ServerStartException(t.getMessage, server.config.listeners(), t)
     }
     instance @= Some(u)
   }
+
+  private def reloaderKey(listener: HttpsServerListener): (String, Int) = (listener.host, listener.port.getOrElse(0))
 
   override def isRunning: Boolean = instance().nonEmpty
 
@@ -116,7 +128,7 @@ class UndertowServerImplementation(server: HttpServer) extends HttpServerImpleme
   override def reloadCertificates(server: HttpServer): Task[Unit] = Task {
     server.config.listeners().foreach {
       case https: HttpsServerListener if https.enabled =>
-        val key = (https.host, https.port.getOrElse(0))
+        val key = reloaderKey(https)
         Option(reloaders.get(key)) match {
           case Some(reloader) =>
             try reloader.reloadFrom(https.keyStore.location, https.keyStore.password)
