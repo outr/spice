@@ -6,7 +6,7 @@ object Dependencies {
     
     val scribe: String = "3.19.1"
 
-    val fabric: String = "1.30.7"
+    val fabric: String = "1.30.9"
     
     val reactify: String = "4.2.5"
 
